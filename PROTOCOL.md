@@ -127,6 +127,34 @@ The installer checks the descriptor fingerprint before installing this quirk.
 Pressure, HID modes and input-event grabs are not modified. Desktop clients
 must reopen the device after the persistent override is installed.
 
+## Pen button descriptor correction
+
+Report `01` byte 1 bit 1 is Barrel Switch. The OEM passive-pen parser uses
+bit 5, together with In Range bit 4, for the second barrel button. The firmware
+descriptor incorrectly calls bits 5–7 constant padding, so Linux exposes no
+`BTN_STYLUS2`. Bit 2 is Eraser and bit 3 is Invert; both must be preserved.
+
+The optional `extras/pen-hid-bpf/` correction exposes bit 5 as primary Barrel
+Switch (`0x000d0044`) and maps bit 1 to Secondary Barrel Switch (`0x000d005a`).
+The button closer to the nib then reports `BTN_STYLUS` (331), matching KDE's
+Pen button 1, while the farther button reports `BTN_STYLUS2` (332), Pen button 2.
+It reduces padding from three to two bits and preserves the eight-bit flag field.
+It also replaces the report-02 local
+Generic Desktop X usage with the explicit four-byte Tip Pressure usage
+`0x000d0030`, preserving the surrounding global Usage Page.
+The resulting descriptor is 462 bytes with SHA-256
+`618185c29f6b4ae5fe70c4cb847304d3fb67469f979eb79d65dd485ac00d699b`.
+The complete original descriptor is checked before any change.
+
+Semantic tests decode the corrected flags and verify that every report retains
+its original length and that all remaining usages are unchanged. No feature
+initialization or firmware write is used. Hardware sampling with the 462-byte
+descriptor recorded five presses and five releases for each of `BTN_STYLUS`
+and `BTN_STYLUS2`. Pen contact still produced pressure up to 5705 with zero
+pressure in all tip-up frames. Calibrated X/Y ranges and resolutions were retained.
+Physical order was verified with Ctrl+Z on the near button and Ctrl+Shift+Z on
+the far button.
+
 ## Hardware validation and remaining work
 
 The tested panel returned a valid 256-byte EDID with preferred mode `1280×800`.

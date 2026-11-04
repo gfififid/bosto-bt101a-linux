@@ -44,10 +44,21 @@ class InspectPenTests(unittest.TestCase):
     def test_keyboard_and_unrelated_buttons_not_recorded(self):
         entry = self.pen()
         snapshot = repr(entry)
-        for code in (30, 48, 56, 272, 321, 332):
+        for code in (30, 48, 56, 272, 321):
             INSPECT.process_evdev_event(entry, 1, code, 1)
             INSPECT.process_evdev_event(entry, 1, code, 0)
         self.assertEqual(repr(entry), snapshot)
+
+    def test_second_barrel_button(self):
+        entry = self.pen()
+        INSPECT.process_evdev_event(entry, 1, 332, 1)
+        INSPECT.process_evdev_event(entry, 1, 332, 0)
+        self.assertEqual(entry["pen_states"]["barrel2"], {"value": 0, "presses": 1, "releases": 1})
+        raw = {"pen_reports": {}, "ignored_reports": 0}
+        INSPECT.process_pen_report(bytes.fromhex("01 30 00 00 00 00 00 00"), raw)
+        INSPECT.process_pen_report(bytes.fromhex("0a 50 00 00 00 00 00 00 00 00"), raw)
+        self.assertEqual(raw["pen_reports"]["01"]["barrel2_set_packets"], 1)
+        self.assertEqual(raw["pen_reports"]["0a"]["barrel2_set_packets"], 1)
 
     def test_touch_remains_axes_only(self):
         entry = {"role": "touch", "usb_id": "34c7:2700", "observed": {}}
@@ -55,6 +66,21 @@ class InspectPenTests(unittest.TestCase):
         INSPECT.process_evdev_event(entry, 3, 53, 12000)
         self.assertNotIn("pen_states", entry)
         self.assertEqual(entry["observed"]["touch_x"]["maximum"], 12000)
+
+    def test_raw_buttons_follow_active_physical_order_descriptor(self):
+        raw = {"pen_reports": {}, "ignored_reports": 0,
+               "descriptor_sha256": INSPECT.PHYSICAL_ORDER_SHA256}
+        INSPECT.process_pen_report(bytes.fromhex("01 30 00 00 00 00 00 00"), raw)
+        summary = raw["pen_reports"]["01"]
+        self.assertEqual(summary["barrel_set_packets"], 1)
+        self.assertEqual(summary["barrel2_set_packets"], 0)
+        INSPECT.process_pen_report(bytes.fromhex("01 12 00 00 00 00 00 00"), raw)
+        self.assertEqual(summary["barrel_set_packets"], 1)
+        self.assertEqual(summary["barrel2_set_packets"], 1)
+        # The alternative Pen report retains its original button interpretation.
+        INSPECT.process_pen_report(bytes.fromhex("0a 42 00 00 00 00 00 00 00 00"), raw)
+        self.assertEqual(raw["pen_reports"]["0a"]["barrel_set_packets"], 1)
+        self.assertEqual(raw["pen_reports"]["0a"]["barrel2_set_packets"], 0)
 
     def test_ignored_hid_keyboard_report(self):
         entry = {"pen_reports": {}, "ignored_reports": 0}

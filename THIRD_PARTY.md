@@ -12,6 +12,8 @@ Individual upstream file notices remain authoritative and are preserved.
 The application dynamically links system-provided libusb and libjpeg-turbo.
 Their development/runtime packages are dependencies; their binaries are not
 vendored in this source tree. The original Bosto implementation, scripts, tools
-and tests outside `vendor/` use the root [MIT license](LICENSE).
+and tests use the root [MIT license](LICENSE), except the optional HID-BPF
+correction in `extras/pen-hid-bpf/`, which uses GPL-2.0-only as marked in its
+source files and local LICENSE.
 
 No proprietary Bosto or RacerTech Windows/macOS executables are distributed.

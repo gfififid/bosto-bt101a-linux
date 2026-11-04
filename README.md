@@ -9,8 +9,8 @@ controller and uses EVDI to expose a normal DRM monitor to the desktop.
 | Component | USB ID | Support |
 | --- | --- | --- |
 | USB display | `34c7:2700` | Native `1280×800` desktop and test image |
-| Pen | `0ed1:7821` | Native Linux HID input; targeted coordinate quirk included |
-| Touchscreen | `34c7:2700`, interface 1 | Native Linux HID input; KDE output mapping helper included |
+| Pen | `0ed1:7821` | Native Linux HID input; coordinate and barrel-button corrections |
+| Touchscreen | `34c7:2700`, interface 1 | KDE output mapping and optional pen-proximity suppression |
 
 Verified on Fedora 44, KDE Plasma Wayland, x86-64, with kernel
 `7.3.0-4.cachyrt1.fc44.x86_64`. The hardware test reached **59.4 desktop updates/s**
@@ -152,6 +152,56 @@ pen output area to the full monitor. Use `--output NAME` if the connector differ
 The helper backs up affected settings before changes; `--restore BACKUP_JSON`
 restores them. Other desktop environments need their own output mapping tools.
 
+## Pen side buttons and touch suppression
+
+The inspected firmware also labels its second barrel button bit as constant padding.
+An optional HID-BPF correction exposes both barrel buttons and fixes the
+report-02 pressure usage that overwrites X. Requires HID-BPF struct_ops kernel
+support, `udev-hid-bpf`, clang, and kernel development headers. From the root:
+
+```bash
+make -C extras/pen-hid-bpf
+make test-pen-bpf
+sudo ./extras/pen-hid-bpf/install.sh
+```
+
+The complete original descriptor is checked before any change. The installer
+adds its own physical-size override and loads automatically on future connects.
+It does not flash firmware. Uninstall with
+`sudo ./extras/pen-hid-bpf/uninstall.sh`, then reconnect the tablet.
+
+In KDE configure **Pen Tablet Pen Tablet Stylus** and save assignments with
+Apply. The separate **Pen** entry is a firmware-advertised alternative report
+format; its settings do not control the active Stylus device.
+Pen button 1 is closer to the nib and Pen button 2 is farther away, matching
+the illustration in KDE settings.
+
+If keyboard assignments such as Ctrl+Z do nothing with a non-English layout,
+try the English layout. This matches [KDE bug 507462](https://bugs.kde.org/show_bug.cgi?id=507462);
+the tested KWin logged a keycode-conversion error despite receiving both buttons.
+
+To disable touch whenever the pen is near and restore it 400 ms after leaving,
+install the optional session helper as the logged-in KDE user, **without sudo**:
+
+```bash
+bash extras/touch-guard/install-touch-guard.sh
+```
+
+Dependencies: `dbus-python`, `evdev` (Fedora: `python3-dbus`, `python3-evdev`),
+and read access to the native pen event devices. The tested user already had
+that access. The helper starts at KDE login and temporarily disables only the
+same tablet's touch and mouse-emulation interfaces. Stop/crash recovery uses a
+private journal. Leave the physical touch switch enabled.
+
+To disable the helper and restore its changes:
+
+```bash
+systemctl --user disable --now bosto-touch-guard.service
+```
+
+See [pen correction](extras/pen-hid-bpf/README.md) and
+[touch helper](extras/touch-guard/README.md) for details.
+
 ## Diagnostics and limits
 
 ```bash
@@ -179,7 +229,8 @@ backups should not be committed.
 
 ## License
 
-The original Bosto application, tools and packaging are under [MIT](LICENSE).
+The original Bosto application, tools and packaging are under [MIT](LICENSE),
+except the optional `extras/pen-hid-bpf/` correction (GPL-2.0-only).
 Vendored EVDI keeps its own licenses: GPL-2.0 for the kernel module,
 LGPL-2.1-or-later for the library, and MIT for other upstream portions.
 See [THIRD_PARTY.md](THIRD_PARTY.md) and [UPSTREAM.md](UPSTREAM.md).

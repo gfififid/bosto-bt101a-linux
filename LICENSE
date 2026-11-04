@@ -21,3 +21,4 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Third-party code under vendor/evdi/ has its own licenses.
+The optional HID-BPF correction under extras/pen-hid-bpf/ is GPL-2.0-only.

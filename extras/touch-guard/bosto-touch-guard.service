@@ -1,0 +1,16 @@
+[Unit]
+Description=Disable Bosto BT-101A touch while its pen is nearby
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/lib/bosto-display/touch_guard.py
+ExecStopPost=/usr/bin/python3 %h/.local/lib/bosto-display/touch_guard.py --restore
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

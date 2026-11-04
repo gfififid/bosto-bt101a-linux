@@ -4,7 +4,7 @@
 Default: query only pen/touch evdev axis ranges. --seconds 1..30 additionally
 summarizes axis minima/maxima while you move the pen/touch to screen corners.
 --raw also summarizes raw pen report IDs 01/0a, to distinguish firmware modes.
-Only the pen's tip, proximity, and first barrel-button states are summarized;
+Only the pen's tip, proximity, and two barrel-button states are summarized;
 all keyboard/other button reports are discarded. No typing or raw bytes are
 printed or saved. No grabs, feature reports, settings writes, or uinput devices.
 """
@@ -12,6 +12,7 @@ printed or saved. No grabs, feature reports, settings writes, or uinput devices.
 import argparse
 import errno
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,8 @@ IDS = {(0x0ED1, 0x7821), (0x34C7, 0x2700)}
 AXES = {0: "x", 1: "y", 24: "pressure", 26: "tilt_x", 27: "tilt_y",
         53: "touch_x", 54: "touch_y"}
 EVENT = struct.Struct("@llHHi")
-PEN_STATES = {320: "in_range", 330: "tip", 331: "barrel"}
+PEN_STATES = {320: "in_range", 330: "tip", 331: "barrel", 332: "barrel2"}
+PHYSICAL_ORDER_SHA256 = "618185c29f6b4ae5fe70c4cb847304d3fb67469f979eb79d65dd485ac00d699b"
 
 
 def ioc_read(kind, command, size):
@@ -162,6 +164,8 @@ def collect_hidraw(report, opened):
         entry = {"node": str(node), "pen_reports": {}, "ignored_reports": 0}
         fd = None
         try:
+            entry["descriptor_sha256"] = hashlib.sha256(
+                (node_sys / "device/report_descriptor").read_bytes()).hexdigest()
             fd = open_readonly(node)
             _, vendor, product = struct.unpack("=IHH", ioctl_bytes(fd, "H", 0x03, 8))
             if (vendor, product) != (0x0ED1, 0x7821):
@@ -184,11 +188,19 @@ def process_pen_report(data, entry):
     key = "%02x" % data[0]
     summary = entry["pen_reports"].setdefault(key, {
         "packets": 0, "axes": {}, "tip_set_packets": 0,
-        "in_range_packets": 0, "barrel_set_packets": 0,
+        "in_range_packets": 0, "barrel_set_packets": 0, "barrel2_set_packets": 0,
+        "flag_counts": {},
     })
     summary["packets"] += 1
+    flag = "%02x" % data[1]
+    summary["flag_counts"][flag] = summary["flag_counts"].get(flag, 0) + 1
     summary["tip_set_packets"] += int(bool(data[1] & 1))
-    summary["barrel_set_packets"] += int(bool(data[1] & 2))
+    # Mirror the native button numbering when the physical-order fix is active.
+    first, second = 2, (0x20 if data[0] == 1 else 0x10)
+    if data[0] == 1 and entry.get("descriptor_sha256") == PHYSICAL_ORDER_SHA256:
+        first, second = 0x20, 2
+    summary["barrel_set_packets"] += int(bool(data[1] & first))
+    summary["barrel2_set_packets"] += int(bool(data[1] & second))
     summary["in_range_packets"] += int(bool(data[1] & (0x10 if data[0] == 1 else 0x40)))
     for name, value in zip(("x", "y", "pressure"), struct.unpack_from("<HHH", data, 2)):
         summary_add(summary["axes"], name, value)

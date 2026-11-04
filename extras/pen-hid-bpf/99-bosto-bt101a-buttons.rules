@@ -1,0 +1,7 @@
+# Bosto BT-101A exact-descriptor correction, loaded by the distribution loader.
+ACTION!="add|remove", GOTO="bosto_bt101a_buttons_end"
+SUBSYSTEM!="hid", GOTO="bosto_bt101a_buttons_end"
+ENV{MODALIAS}!="hid:b0003g0001v00000ED1p00007821", GOTO="bosto_bt101a_buttons_end"
+ACTION=="add", RUN{program}+="/usr/bin/udev-hid-bpf add $sys$devpath /etc/udev-hid-bpf/0010-Bosto__BT-101A.bpf.o"
+ACTION=="remove", RUN{program}+="/usr/bin/udev-hid-bpf remove $sys$devpath"
+LABEL="bosto_bt101a_buttons_end"

@@ -22,10 +22,22 @@ import sys
 USB_ID = (0x0ED1, 0x7821)
 NAME = "Pen Tablet  Pen Tablet  Stylus"
 DESCRIPTOR_SHA256 = "6f04ee782e6f0a79f3ab349bf4839c4ac1602795fa7534f73e4ce23c98ce23b5"
+FIXED_DESCRIPTOR_SHA256 = "618185c29f6b4ae5fe70c4cb847304d3fb67469f979eb79d65dd485ac00d699b"
+OLDER_FIXED_DESCRIPTORS = {"352ce78c6d2d221194999561ede19d0d33616017aa7e78e691a501b73c0d249b"}
 FIELDS = ("value", "minimum", "maximum", "fuzz", "flat", "resolution")
 EXPECTED_MAX = {"x": 8191, "y": 10240}
 CORRECTED_MAX = {"x": 17920, "y": 10240}
 MODEL_MM = (217, 135)
+
+
+def expected_max(device):
+    """The HID-BPF fix already repairs the duplicate X usage in report 02."""
+    digest = device["descriptor_sha256"]
+    if digest == DESCRIPTOR_SHA256:
+        return EXPECTED_MAX
+    if digest == FIXED_DESCRIPTOR_SHA256 or digest in OLDER_FIXED_DESCRIPTORS:
+        return CORRECTED_MAX
+    raise RuntimeError("HID descriptor differs from the inspected BT-101A; refusing correction")
 
 
 def ioc(direction, kind, command, size):
@@ -74,8 +86,7 @@ def find_device():
         if hid is None:
             raise RuntimeError("Cannot locate the Stylus HID report descriptor")
         digest = hashlib.sha256((hid / "report_descriptor").read_bytes()).hexdigest()
-        if digest != DESCRIPTOR_SHA256:
-            raise RuntimeError("HID descriptor differs from the inspected BT-101A; refusing correction")
+        expected_max({"descriptor_sha256": digest})
         matches.append({"node": str(Path("/dev/input") / event.name), "name": NAME,
                         "usb_id": "0ed1:7821", "descriptor_sha256": digest})
     if len(matches) != 1:
@@ -161,7 +172,7 @@ def load_backup(path, device):
         info = axes.get(axis, {})
         if not isinstance(info, dict) or set(info) != set(FIELDS) or not all(type(info[key]) is int for key in FIELDS):
             raise RuntimeError("Invalid axis metadata in backup")
-        if info["minimum"] != 0 or info["maximum"] != EXPECTED_MAX[axis]:
+        if info["minimum"] != 0 or info["maximum"] != expected_max(device)[axis]:
             raise RuntimeError("Backup does not contain the original inspected axis ranges")
         if any(not -(2**31) <= value < 2**31 for value in info.values()):
             raise RuntimeError("Backup axis metadata is outside signed 32-bit range")
@@ -224,9 +235,9 @@ def main():
             if args.apply:
                 already_correct = all(metadata_equal(before[axis], target[axis]) for axis in ("x", "y"))
                 if not already_correct:
-                    if any(before[axis]["minimum"] != 0 or before[axis]["maximum"] != EXPECTED_MAX[axis]
+                    if any(before[axis]["minimum"] != 0 or before[axis]["maximum"] != expected_max(device)[axis]
                            for axis in ("x", "y")):
-                        raise RuntimeError("Axis ranges differ from the confirmed 8191x10240 legacy Stylus")
+                        raise RuntimeError("Axis ranges differ from the inspected Stylus descriptor")
                     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
                     backup = args.backup or Path(__file__).resolve().parent.parent / ("pen-calibration-%s.json" % stamp)
                     save_backup(backup, device, before)
@@ -237,7 +248,7 @@ def main():
                 # Accept only the original or our corrected ranges, so an
                 # unrelated later calibration cannot be silently overwritten.
                 if any(before[axis]["minimum"] != 0 or before[axis]["maximum"] not in
-                       (EXPECTED_MAX[axis], CORRECTED_MAX[axis]) for axis in ("x", "y")):
+                       (expected_max(device)[axis], CORRECTED_MAX[axis]) for axis in ("x", "y")):
                     raise RuntimeError("Current axis ranges are outside this correction's scope")
                 result["changed"] = replace_metadata(fd, before, original)
                 result["restored_from"] = str(args.restore.resolve())
