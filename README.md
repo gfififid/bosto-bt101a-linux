@@ -147,10 +147,12 @@ after the display is enabled:
 python3 tools/map_inputs.py --apply-touch --reset-pen-area
 ```
 
-It maps only the known touchscreen and pen devices to `DVI-I-1` and resets the
-pen output area to the full monitor. Use `--output NAME` if the connector differs.
-The helper backs up affected settings before changes; `--restore BACKUP_JSON`
-restores them. Other desktop environments need their own output mapping tools.
+It maps the touchscreen and **Stylus** to `DVI-I-1`. The `--reset-pen-area`
+option turns off spanning all screens and uses the full area of one monitor.
+Use `--output NAME` if the connector differs. The alternate Pen, pressure curve
+and button assignments are left alone. The helper creates a backup before
+making changes. Use `--restore BACKUP_JSON` to restore it or
+`python3 tools/map_inputs.py --show` to inspect current settings without changes.
 
 ## Pen side buttons and touch suppression
 
@@ -201,6 +203,42 @@ systemctl --user disable --now bosto-touch-guard.service
 
 See [pen correction](extras/pen-hid-bpf/README.md) and
 [touch helper](extras/touch-guard/README.md) for details.
+
+## Optional single pen in KDE
+
+On the tested BT-101A Touch, only **Stylus** delivered motion, pressure and tilt.
+The firmware's alternate **Pen** collection stayed idle. The optional filter
+applies to all users and all [libinput](https://wayland.freedesktop.org/libinput/doc/latest/ignoring-devices.html)
+clients on this computer. Both evdev nodes remain available to diagnostics
+and the touch guard.
+
+1. Connect one tablet and run `./scripts/single-pen.sh --check`. This checks
+   device compatibility and rule installation. It cannot tell which collection
+   delivers strokes.
+2. Run `python3 tools/inspect_pen.py --seconds 10` and draw several strokes.
+   Confirm that `tip_down_frames` is positive for **Stylus** and both frame
+   counters stay at zero for **Pen**. Keep both devices if **Pen** is active
+   or the diagnostic reports read errors.
+3. Run `sudo ./scripts/single-pen.sh` and reconnect the USB data cable.
+   KDE should show only **Stylus**. The selector disappears when there is
+   just one tablet.
+
+To undo, run `sudo ./scripts/single-pen.sh --undo` and reconnect the USB cable.
+Also do this before restoring a legacy mapping backup that contains **Pen**.
+
+### KDE Plasma 6.8.4 on Wayland
+
+| Setting | Observed behavior |
+| --- | --- |
+| Display and mapped area | Choose the Bosto output to draw on its screen. [KDE disables the area selector](https://github.com/KDE/plasma-desktop/blob/v6.8.4/kcms/tablet/ui/DisplayTab.qml#L96-L110) with “Follow current screen”. Cropping the physical input surface is unavailable. |
+| Orientation and calibration | Rotation and calibration offsets affect coordinates. Left-handed mode rotates coordinates by 180°. |
+| Pen and Mouse | Pen tracks the tip directly. Mouse moves the cursor by relative motion. Cursor sync lets a physical mouse continue from the last pen position. |
+| Pressure | The curve and upper pressure limit affect the values sent to applications. Move the pen out of proximity and back after changing the range. |
+| Pad | The physical touch switch does not expose a configurable pad button. [KDE shows this tab even on devices without pad controls](https://github.com/KDE/plasma-desktop/blob/v6.8.4/kcms/tablet/ui/main.qml#L195-L206) and offers no per-model switch to hide it. |
+
+After reconnecting, KDE may show “Follow current screen” while the saved
+mapping still works. To edit the mapped area, select the Bosto output again
+and click Apply.
 
 ## Diagnostics and limits
 

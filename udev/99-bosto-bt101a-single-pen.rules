@@ -1,0 +1,10 @@
+# Optional for the BT-101A Touch that uses report 01. Hide only report 0A
+# from libinput. Leave evdev, Stylus, keyboard, touch and HID-BPF unchanged.
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event[0-9]*", \
+  ENV{ID_BUS}=="usb", ENV{ID_VENDOR_ID}=="0ed1", ENV{ID_MODEL_ID}=="7821", \
+  ENV{ID_USB_INTERFACE_NUM}=="00", ENV{ID_INPUT_TABLET}=="1", \
+  ATTRS{name}=="Pen Tablet  Pen Tablet  Pen", \
+  ATTRS{modalias}=="input:b0003v0ED1p7821e0111-e0,1,3,4,k140,141,14A,14B,ra0,1,18,1A,1B,m4,lsfw", \
+  PROGRAM=="/usr/bin/sha256sum /sys%p/device/device/report_descriptor", \
+  RESULT=="618185c29f6b4ae5fe70c4cb847304d3fb67469f979eb79d65dd485ac00d699b *|6f04ee782e6f0a79f3ab349bf4839c4ac1602795fa7534f73e4ce23c98ce23b5 *", \
+  ENV{LIBINPUT_IGNORE_DEVICE}="1"

@@ -25,10 +25,18 @@ IFACE = "org.kde.KWin.InputDevice"
 ROOT = "/org/kde/KWin/InputDevice"
 PEN_IDS = (0x0ED1, 0x7821)
 TOUCH_IDS = (0x34C7, 0x2700)
+STYLUS = "Pen Tablet  Pen Tablet  Stylus"
+ALTERNATE = "Pen Tablet  Pen Tablet  Pen"
+TOUCHSCREEN = "RACERTECH Composite Device"
 PROPERTIES = ("name", "vendor", "product", "touch", "tabletTool", "enabled",
               "outputName", "outputArea", "mapToWorkspace", "inputArea", "size",
               "calibrationMatrix")
-CONFIG_KEYS = {"outputName": b"OutputUuid", "outputArea": b"OutputArea"}
+PEN_DETAILS = ("tabletPad", "supportsInputArea", "supportsOutputArea", "orientationDBus",
+               "supportsCalibrationMatrix", "supportsLeftHanded", "leftHanded",
+               "tabletToolIsRelative", "pressureCurve", "supportsPressureRange",
+               "pressureRangeMin", "pressureRangeMax")
+CONFIG_KEYS = {"outputName": b"OutputUuid", "outputArea": b"OutputArea",
+               "mapToWorkspace": b"MapToWorkspace"}
 
 
 class MappingError(Exception):
@@ -80,10 +88,15 @@ def identity(device):
 def known_kind(device):
     props = device["properties"]
     ids = (props["vendor"]["data"], props["product"]["data"])
-    if ids == TOUCH_IDS and props["touch"]["data"]:
+    name = props["name"]["data"]
+    if ids == TOUCH_IDS and name == TOUCHSCREEN and props["touch"]["data"]:
         return "touch"
     if ids == PEN_IDS and props["tabletTool"]["data"]:
-        return "pen"
+        if name == STYLUS:
+            return "pen"
+        if name == ALTERNATE:
+            # Older versions included this collection in mapping backups.
+            return "alternate"
     return None
 
 
@@ -99,6 +112,8 @@ def config_group(device_id):
 
 
 def validate_property(name, value):
+    if name == "mapToWorkspace" and value.get("type") == "b" and isinstance(value.get("data"), bool):
+        return
     if name == "outputName" and value.get("type") == "s" and isinstance(value.get("data"), str):
         if "\x00" not in value["data"]:
             return
@@ -114,7 +129,10 @@ def validate_property(name, value):
 def set_property(path, name, value):
     validate_property(name, value)
     data = value["data"]
-    args = [str(x) for x in data] if isinstance(data, list) else [data]
+    if isinstance(data, bool):
+        args = ["true" if data else "false"]
+    else:
+        args = [str(x) for x in data] if isinstance(data, list) else [data]
     command(["busctl", "--user", "set-property", SERVICE, path, IFACE,
              name, value["type"]] + args)
     actual = get_property(path, name)
@@ -184,6 +202,9 @@ def match_backup(backup, devices):
             identity(device)[key] == old[key] for key in ("vendor", "product", "name")
         )]
         if len(candidates) != 1:
+            if not candidates and old["name"] == ALTERNATE:
+                raise MappingError("Backup includes the alternate Pen. If filtered, run "
+                                   "sudo ./scripts/single-pen.sh --undo and reconnect before restoring.")
             raise MappingError("Cannot uniquely match saved device: " + old["name"])
         device = candidates[0]
         if device["path"] in seen:
@@ -192,6 +213,10 @@ def match_backup(backup, devices):
         if not isinstance(saved["properties"], dict) or not saved["properties"]:
             raise MappingError("Backup device has no properties")
         for name, value in saved["properties"].items():
+            if known_kind(device) == "touch" and name != "outputName":
+                raise MappingError("Only outputName can be restored for the touchscreen")
+            if known_kind(device) == "alternate" and name == "mapToWorkspace":
+                raise MappingError("Unexpected workspace mapping for the alternate Pen")
             validate_property(name, value)
         matched.append({"device": identity(device), "properties": saved["properties"]})
     return matched
@@ -278,7 +303,7 @@ def restore_config_keys(saved_config, changes):
             temporary.unlink()
 
 
-def show(devices):
+def show(devices, details=False):
     if not devices:
         print("No matching Bosto/RacerTech devices are exposed by KWin.")
     for device in devices:
@@ -287,13 +312,22 @@ def show(devices):
             device["path"], ident["vendor"], ident["product"], ident["name"], known_kind(device) or "other"))
         for name in ("enabled", "outputName", "outputArea", "mapToWorkspace", "inputArea", "size", "calibrationMatrix"):
             print("  {}: {}".format(name, json.dumps(device["properties"][name]["data"], ensure_ascii=False)))
+        if details and known_kind(device) == "pen":
+            # Some Plasma versions lack the newer range and mode properties.
+            for name in PEN_DETAILS:
+                try:
+                    value = get_property(device["path"], name)
+                except MappingError:
+                    print("  {}: unavailable".format(name))
+                else:
+                    print("  {}: {}".format(name, json.dumps(value["data"], ensure_ascii=False)))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--show", action="store_true", help="read current mappings (default)")
     parser.add_argument("--apply-touch", action="store_true", help="map known RacerTech touchscreen to the output")
-    parser.add_argument("--reset-pen-area", action="store_true", help="map known Bosto pen devices and reset output area to 0,0,1,1")
+    parser.add_argument("--reset-pen-area", action="store_true", help="map only the BT-101A Stylus to one full output")
     parser.add_argument("--output", default="DVI-I-1", help="enabled target output connector (default: DVI-I-1)")
     parser.add_argument("--backup-dir", type=Path, default=Path(__file__).resolve().parents[1] / "build/input-backups",
                         help="parent directory for timestamped backups")
@@ -307,7 +341,7 @@ def main():
         raise MappingError("Run as the logged-in desktop user, without sudo")
     devices = discover()
     if not (args.apply_touch or args.reset_pen_area or args.restore):
-        show(devices)
+        show(devices, details=True)
         return 0
     original_backup = None
     if args.restore:
@@ -334,6 +368,8 @@ def main():
             found[kind] += 1
             values = {"outputName": {"type": "s", "data": args.output}}
             if kind == "pen":
+                # KWin gives the whole workspace priority over the chosen screen.
+                values["mapToWorkspace"] = {"type": "b", "data": False}
                 values["outputArea"] = {"type": "(dddd)", "data": [0.0, 0.0, 1.0, 1.0]}
             changed = {key: value for key, value in values.items() if device["properties"][key] != value}
             if changed:
@@ -341,7 +377,9 @@ def main():
         if args.apply_touch and not found["touch"]:
             raise MappingError("No known 34c7:2700 touchscreen found")
         if args.reset_pen_area and not found["pen"]:
-            raise MappingError("No known 0ed1:7821 tablet-tool device found")
+            raise MappingError("No known 0ed1:7821 Stylus found")
+        if any(count > 1 for count in found.values()):
+            raise MappingError("Multiple matching devices found. Connect only one BT-101A.")
         if not changes:
             print("Requested mappings are already active; no settings changed.")
             return 0
